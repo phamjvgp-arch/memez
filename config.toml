@@ -1,0 +1,69 @@
+# Memecoin Radar settings. Edit any number here, save (commit), and the next run uses it.
+# Lines starting with # are notes.
+
+[schedule]
+timezone = "America/New_York"
+alert_days = ["Mon", "Tue", "Wed", "Thu"]   # days that get the 2-hour alerts
+alert_every_hours = 2                        # alerts land on hours divisible by this (12am, 2am, 4am ...)
+quiet_hours = []                             # e.g. [0, 2, 4] to skip the 12am, 2am and 4am alerts
+nightly_hour = 21                            # 9pm overview, every day
+
+[profile]
+monthly_budget_usd = 300        # the most you are willing to put into this per month
+positions_per_month = 10        # budget / this = size cap shown at the bottom of each alert
+favorite_types = []             # e.g. ["ai", "cat"] gives those coins a small score bonus
+avoid_types = []                # e.g. ["political"] removes them from the shortlist
+watchlist = []                  # token addresses you always want reported
+blocklist = []                  # token addresses you never want to see
+
+[shortlist]
+size = 5            # coins in the main shortlist
+min_score = 50      # 0-100; raise to see fewer, stronger candidates
+info_lookups = 8    # how many top coins get the deeper holder / authority check
+exclude_serious_flags = true   # coins with a serious red flag are kept off the shortlist (still listed lower down with a warning)
+
+# ---- Stage filters ---------------------------------------------------------
+[filters.new_pairs]            # still on the bonding curve, minutes old. Mood snapshot only.
+max_age_minutes = 60
+min_buyers_1h = 15
+
+[filters.final_stretch]        # close to graduating
+min_progress_pct = 75
+min_trades_1h = 40
+
+[filters.migrated]             # graduated to a real pool, still young
+max_age_hours = 48
+min_liquidity_usd = 15000
+min_volume_1h_usd = 5000
+min_market_cap_usd = 30000
+
+[filters.established]          # older coins trending again
+min_liquidity_usd = 50000
+min_volume_24h_usd = 250000
+min_market_cap_usd = 300000
+max_market_cap_usd = 1000000000
+
+# ---- Red-flag thresholds ---------------------------------------------------
+[flags]
+top10_holders_max_pct = 45     # includes the liquidity pool wallet, so fresh migrations sit near 20%
+dev_holding_max_pct = 10
+min_holders = 150
+chasing_1h_pct = 150           # already up this much in 1h = you would be buying the top of a candle
+min_liquidity_to_mcap_pct = 2
+churn_volume_to_liquidity = 8  # 1h volume this many times the liquidity looks like wash trading
+
+# ---- Coin types (simple keyword match on name and ticker) -------------------
+[types]
+cat = ["cat", "kitty", "kitten", "neko", "nya", "meow", "popcat"]
+dog = ["dog", "doge", "shib", "inu", "pup", "puppy", "wif", "bonk"]
+frog = ["frog", "pepe", "toad"]
+ai = ["ai", "agent", "gpt", "llm", "claude", "grok", "robot", "agi"]
+political = ["trump", "maga", "biden", "election", "president", "senate", "melania"]
+elon = ["elon", "musk", "tesla", "spacex", "x402"]
+animal = ["monkey", "ape", "bear", "bull", "penguin", "pengu", "hippo", "capybara", "pig", "goat", "fish", "whale", "ant"]
+culture = ["meme", "chad", "wojak", "gigachad", "based", "degen", "lmao", "stonks"]
+
+[advanced]
+# Pools on these exchanges are still on a launchpad bonding curve (not yet migrated).
+bonding_dexes = ["pump-fun", "letsbonk-fun", "raydium-launchlab", "meteora-dbc", "moonshot", "boop-fun", "bags-fm", "moonit"]
+ignore_symbols = ["SOL", "WSOL", "USDC", "USDT", "USD1", "PYUSD", "WBTC", "CBBTC", "WETH", "JLP", "MSOL", "JITOSOL", "BSOL", "JUP", "RAY", "PUMP"]
