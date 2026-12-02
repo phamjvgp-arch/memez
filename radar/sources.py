@@ -1,14 +1,22 @@
 """Public market feeds. No keys, no accounts, read-only.
 
 GeckoTerminal: trending pools, new pools, launchpad (bonding) pools, graduation %, holder data.
-DexScreener:   trending coin categories ("metas"), paid boosts, quick re-pricing.
+DexScreener:   trending coin categories ("metas"), paid boosts, quick re-pricing, coin search by keyword.
+RugCheck:      rug-risk summary per coin (LP lock, insider / risky-setting warnings).
+Google News:   how many headlines a topic got in the last day (the "is this in the news" check).
 """
+import urllib.parse
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
 from .http import Http
 from .model import Coin, num, parse_ts
 
 GT = "https://api.geckoterminal.com/api/v2/networks/solana"
 DS = "https://api.dexscreener.com"
+RC = "https://api.rugcheck.xyz/v1"
 WSOL = "So11111111111111111111111111111111111111112"
+DS_DEX = {"pumpfun": "pump-fun", "pumpswap": "pumpswap", "raydium": "raydium", "meteora": "meteora", "orca": "orca"}
 
 
 def _strip(token_id):
@@ -34,7 +42,8 @@ def parse_pools(payload, tag):
             continue
         tok = tokens.get(base_id, {})
         pair_name = a.get("name") or ""
-        tx = ((a.get("transactions") or {}).get("h1")) or {}
+        txs = a.get("transactions") or {}
+        tx = txs.get("h1") or {}
         c = Coin(
             address=addr,
             symbol=(tok.get("symbol") or pair_name.split(" / ")[0] or "?").strip(),
@@ -47,6 +56,7 @@ def parse_pools(payload, tag):
             chg={k: num(v) for k, v in (a.get("price_change_percentage") or {}).items()},
             vol={k: num(v) for k, v in (a.get("volume_usd") or {}).items()},
             tx={k: int(num(v)) for k, v in tx.items()},
+            txw={w: {k: int(num(v)) for k, v in (txs.get(w) or {}).items()} for w in ("m5", "m15", "m30", "h1") if txs.get(w)},
             created=parse_ts(a.get("pool_created_at")),
             sol_price=num(a.get("quote_token_price_usd")) or None if _strip(quote_id) == WSOL else None,
         )
@@ -70,9 +80,11 @@ def merge(coins):
 
 
 class Feeds:
-    def __init__(self, gt_http=None, ds_http=None):
-        self.gt = gt_http or Http(min_interval=2.2)   # GeckoTerminal allows 30 calls a minute
+    def __init__(self, gt_http=None, ds_http=None, rc_http=None, news_http=None):
+        self.gt = gt_http or Http(min_interval=3.0)   # GeckoTerminal's free limit; slower pacing avoids "slow down" errors
         self.ds = ds_http or Http(min_interval=0.3)
+        self.rc = rc_http or Http(min_interval=1.2)
+        self.news_http = news_http or Http(min_interval=1.0)
 
     # ---- GeckoTerminal ----------------------------------------------------
     def pool_lists(self, deep):
@@ -83,15 +95,15 @@ class Feeds:
             ("bonding_active", f"{GT}/dexes/pump-fun/pools?sort=h24_tx_count_desc&include=base_token&page=1"),
             ("amm_active", f"{GT}/dexes/pumpswap/pools?sort=h24_tx_count_desc&include=base_token&page=1"),
         ]
+        plan.append(("new", f"{GT}/new_pools?include=base_token&page=2"))   # more fresh coins every run, for theme spotting
         if deep:
             plan += [
                 ("trending_24h", f"{GT}/trending_pools?include=base_token&duration=24h"),
-                ("new", f"{GT}/new_pools?include=base_token&page=2"),
                 ("bonding_active", f"{GT}/dexes/pump-fun/pools?sort=h24_tx_count_desc&include=base_token&page=2"),
             ]
         coins, ok = [], 0
-        for tag, url in plan:
-            payload = self.gt.try_json(url)
+        for i, (tag, url) in enumerate(plan):
+            payload = self.gt.try_json(url, optional=i >= 4)
             if payload is not None:
                 ok += 1
                 coins += parse_pools(payload, tag)
@@ -103,7 +115,7 @@ class Feeds:
         addresses = list(addresses)[:60]
         for i in range(0, len(addresses), 30):
             chunk = addresses[i:i + 30]
-            payload = self.gt.try_json(f"{GT}/tokens/multi/{','.join(chunk)}")
+            payload = self.gt.try_json(f"{GT}/tokens/multi/{','.join(chunk)}", optional=True)
             for d in (payload or {}).get("data") or []:
                 a = d.get("attributes") or {}
                 lp = a.get("launchpad_details") or {}
@@ -114,7 +126,7 @@ class Feeds:
 
     def token_info(self, address):
         """Holder spread, authorities, dev holding, socials. None if unavailable."""
-        payload = self.gt.try_json(f"{GT}/tokens/{address}/info")
+        payload = self.gt.try_json(f"{GT}/tokens/{address}/info", optional=True)
         a = ((payload or {}).get("data") or {}).get("attributes")
         if not a:
             return None
@@ -196,10 +208,85 @@ class Feeds:
                     }
         return out
 
+    def search(self, query, tag):
+        """Solana coins whose name or ticker matches `query` (DexScreener search, any market cap)."""
+        payload = self.ds.try_json(f"{DS}/latest/dex/search?q={urllib.parse.quote(query)}")
+        out = []
+        for p in (payload or {}).get("pairs") or [] if isinstance(payload, dict) else []:
+            if p.get("chainId") != "solana":
+                continue
+            b = p.get("baseToken") or {}
+            if not b.get("address"):
+                continue
+            tx = (p.get("txns") or {})
+            c = Coin(
+                address=b["address"], symbol=(b.get("symbol") or "?").strip(), name=(b.get("name") or "").strip(),
+                pool=p.get("pairAddress") or "", dex=DS_DEX.get(p.get("dexId"), p.get("dexId") or ""),
+                price=num(p.get("priceUsd")), fdv=num(p.get("marketCap")) or num(p.get("fdv")),
+                liq=num((p.get("liquidity") or {}).get("usd")),
+                chg={k: num(v) for k, v in (p.get("priceChange") or {}).items()},
+                vol={k: num(v) for k, v in (p.get("volume") or {}).items()},
+                tx={k: int(num(v)) for k, v in (tx.get("h1") or {}).items()},
+                txw={w: {k: int(num(v)) for k, v in (tx.get(w) or {}).items()} for w in ("m5", "h1") if tx.get(w)},
+                created=(num(p.get("pairCreatedAt")) / 1000.0) or None,
+            )
+            c.sources.add(tag)
+            out.append(c)
+        return out
+
+    # ---- RugCheck ---------------------------------------------------------
+    def rugcheck(self, address):
+        """{"score": int (lower is safer), "danger": [names], "warn": [names], "lp_locked": %} or None."""
+        payload = self.rc.try_json(f"{RC}/tokens/{address}/report/summary", optional=True, retries=1)
+        if not isinstance(payload, dict) or "score" not in payload:
+            return None
+        danger, warn = [], []
+        for r in payload.get("risks") or []:
+            if not isinstance(r, dict):
+                continue
+            name = str(r.get("name") or "").strip()
+            lvl = str(r.get("level") or "").lower()
+            if not name:
+                continue
+            (danger if lvl == "danger" else warn if lvl == "warn" else []).append(name)
+        lp = payload.get("lpLockedPct")
+        return {"score": int(num(payload.get("score_normalised"), num(payload.get("score")))), "danger": danger, "warn": warn,
+                "lp_locked": None if lp is None else num(lp)}
+
+    # ---- Google News ------------------------------------------------------
+    def news(self, topic, now):
+        """{"count": headlines in the last 24h (max 100), "recent": in the last 6h, "latest": title, "src": outlet}."""
+        q = urllib.parse.quote(f'"{topic}" when:1d')
+        text = self.news_http.try_text(f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en")
+        if not isinstance(text, str) or not text:
+            return None
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            self.news_http.errors.append(f"news {topic} -> unreadable feed")
+            return None
+        items, recent, newest = root.findall(".//item"), 0, None
+        for it in items:
+            try:
+                t = parsedate_to_datetime(it.findtext("pubDate") or "").timestamp()
+            except (TypeError, ValueError):
+                continue
+            if t >= now - 6 * 3600:
+                recent += 1
+            if newest is None or t > newest[0]:
+                newest = (t, (it.findtext("title") or "").strip(), (it.findtext("source") or "").strip())
+        title, src = (newest[1], newest[2]) if newest else ("", "")
+        if src and title.endswith(" - " + src):
+            title = title[: -len(src) - 3]
+        return {"count": len(items), "recent": recent, "latest": title, "src": src}
+
     def sol(self):
         """(SOL price, 24h % change) or (None, None)."""
         r = self.reprice([WSOL]).get(WSOL)
         return (r["price"], r["h24"]) if r else (None, None)
 
     def errors(self):
-        return self.gt.errors + self.ds.errors
+        out = self.gt.errors + self.ds.errors + self.rc.errors + self.news_http.errors
+        if self.gt.skipped:
+            out.append(f"GeckoTerminal asked us to slow down; skipped {self.gt.skipped} extra lookups")
+        return out
