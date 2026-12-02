@@ -35,23 +35,62 @@ Everything is in `config.toml`. Edit it on GitHub (pencil icon), commit, and the
 
 | Want | Change |
 |---|---|
-| Fewer, stronger candidates | raise `min_score`, or raise `min_liquidity_usd` under `[filters.migrated]` |
+| Fewer, stronger picks | raise `min_early_score` / `min_score` under `[picks]` |
+| Only 1 pick per alert | `max = 1` under `[picks]` |
+| No message at all when nothing qualifies | `quiet_message = false` under `[picks]` |
 | No alerts while you sleep | `quiet_hours = [0, 2, 4, 6]` |
 | Favor or hide a type of coin | `favorite_types = ["ai"]`, `avoid_types = ["political"]` |
 | Always track specific coins | paste their addresses into `watchlist` |
 | Different budget | `monthly_budget_usd` and `positions_per_month` |
 | Alerts on other days | `alert_days` |
+| Add or edit a narrative | add a line under `[narratives.topics]`, e.g. `"Pokemon" = ["pokemon", "pikachu"]` |
+| Fewer / more pings | raise / lower `min_early_score` under `[pings]` |
+| No pings while you sleep | `quiet_hours = [1, 2, 3, 4, 5, 6]` under `[pings]` |
+| Different "early" range | `min_mcap_usd` / `max_mcap_usd` under `[early]` |
+
+## What runs when
+
+- **Every hour:** the radar scans the market. If something is worth seeing right now, it sends a short **⚡ Radar ping**:
+  - **Early runner**: a coin under $500K whose buyers and volume are speeding up, that passed the holder and RugCheck checks.
+  - **🎯 Narrative coin**: a new coin (under a day old) on one of your narratives.
+  - **🧩 Theme forming**: the same word showing up in several brand-new coins within a few hours.
+  The same coin will not ping you again for 6 hours, unless its market cap doubles.
+- **Every 2 hours, Mon–Thu:** the full alert, now with Early runners, Your narratives (with news heat) and Themes forming at the top.
+- **9pm daily:** the nightly overview, now opening with the **📊 Track record**.
+
+## The track record
+
+Every coin the radar shows you (in an alert or a ping) is logged with its price at that moment, then re-checked every hour for 7 days.
+The nightly overview reports how many hit 2x at some point, how many are up or down now, and which kind of pick (early runners,
+narrative pings or the shortlist) is working best. Give it a week or two before trusting any one kind more than another.
+Peaks come from hourly checks, so a spike between checks can be missed.
 
 ## Reading an alert
 
-- **Score, 0 to 100:** momentum (40) + staying power (30) + safety (30).
-- **Final stretch %:** bonding-curve progress, as shown in Axiom's Pulse.
-- **Migrated Nh ago:** time since it graduated to a real liquidity pool.
-- **Top-10 hold:** share held by the ten biggest wallets, including the liquidity pool itself, so a fresh migration sits near 20%.
-- Coins with a serious red flag (mint or freeze authority not revoked, thin liquidity, concentrated holders, large dev bag) are kept off the shortlist and appear lower down with a warning.
-- Tap the address to copy it, then paste it into Axiom or FOMO.
+```
+🛰 2 picks · $EARLY 🟢, $MIGA 🟡          <- what your notification shows
+Market: AI 🔥 · Cat 🔥 · Brainrot 🧊 · SOL $74 (-1%)
+
+1. 🟢 $EARLY · quick flip                  <- 🟢 strong, 🟡 worth a look
+$180K MC · +45% 1h · 3h old
+Mostly buys · buyers picking up fast       <- why it was picked, in plain words
+✅ Passed safety checks                    <- or the one caution that matters
+<address>                                  <- tap to copy, paste into Axiom
+```
+
+- **Quick flip** = a small coin (under $500K) that is just starting to move. Fast in, fast out.
+- **Swing** = a coin that has already held up for 6+ hours. Steadier, slower.
+- Up to 3 picks: normally 2 quick flips and 1 swing. Once the track record has enough history, the radar shifts
+  the extra slot toward whichever kind has been hitting 2x more often for you.
+- A coin with a serious red flag, one that is crashing, or one already up 150%+ in the hour is never a pick.
+- When nothing clears the bar you get one silent line ("Nothing worth your money right now"), no buzz.
 
 ## Limits worth knowing
+
+- Narratives match coin names and tickers. A coin that rides a narrative under an unrelated name (like a GTA coin called "Dacity")
+  is only caught if you add its word to the topic, or by the early-runner score.
+- News comes from Google News headlines, not X/Twitter. Live X data needs a paid API.
+- "Early" means less data: fewer holders, no history. RugCheck and the holder check cut obvious traps, not all of them.
 
 - A 2-hour digest is slow for this market. New pairs and final-stretch coins can be gone in minutes, so treat those sections as a read on the market's mood.
 - Coin types come from DexScreener's categories plus a simple keyword match on the name, so some coins land in "other".
