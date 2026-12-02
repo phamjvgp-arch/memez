@@ -60,3 +60,12 @@ def next_times(cfg, now_ts, count=3):
         if len(out) >= count:
             break
     return out
+
+
+def ping_allowed(cfg, now_ts):
+    """Pings go out on the hourly runs between alerts, on the days and hours you allow in [pings]."""
+    p = cfg.get("pings") or {}
+    if not p.get("enabled", True):
+        return False
+    dt = local_now(cfg, now_ts)
+    return DAYS[dt.weekday()] in p.get("days", DAYS) and dt.hour not in p.get("quiet_hours", [])
