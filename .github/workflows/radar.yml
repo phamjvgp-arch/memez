@@ -10,7 +10,7 @@ on:
         description: "What to run"
         type: choice
         default: test
-        options: [test, setup, alert, nightly, auto]
+        options: [test, setup, alert, nightly, ping, auto]
 
 permissions:
   contents: write                # used only to save the radar's small memory file on the "state" branch
@@ -22,7 +22,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
