@@ -20,7 +20,59 @@ blocklist = []                  # token addresses you never want to see
 size = 5            # coins in the main shortlist
 min_score = 50      # 0-100; raise to see fewer, stronger candidates
 info_lookups = 8    # how many top coins get the deeper holder / authority check
+rugcheck_lookups = 5           # how many of those also get a RugCheck report
 exclude_serious_flags = true   # coins with a serious red flag are kept off the shortlist (still listed lower down with a warning)
+
+# ---- Picks: the few coins each alert recommends you look at -------------------
+[picks]
+max = 3                     # most picks per alert
+flip_slots = 2              # how many go to early quick flips; the rest to sturdier swings (shifts toward whichever does better in your track record)
+min_early_score = 65        # bar for a quick-flip pick (early score, 0-100)
+min_score = 70              # bar for a swing pick (main score, 0-100)
+strong_early_score = 75     # 🟢 strong instead of 🟡 worth a look
+strong_score = 80
+swing_min_age_hours = 6     # a swing pick must have survived at least this long
+quiet_message = true        # when nothing qualifies, send a silent one-line note (no buzz) instead of nothing
+
+# ---- Early runners: small coins that are starting to move ---------------------
+[early]
+min_mcap_usd = 25000      # below this is mostly noise
+max_mcap_usd = 500000     # "early" means under this market cap
+min_liquidity_usd = 8000  # for coins off the bonding curve
+min_buyers_1h = 40
+min_score = 50            # 0-100 early score needed to show up in alerts
+show = 4                  # how many early runners an alert lists
+info_lookups = 4          # top early runners that get the holder + RugCheck check every run
+exclude_serious_flags = true
+
+# ---- Pings: short messages between alerts when something is worth seeing now --
+[pings]
+enabled = true
+days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+quiet_hours = []                # e.g. [1, 2, 3, 4, 5, 6] for no pings from 1am to 6am
+min_early_score = 70            # early runners need this score to ping you (higher = fewer, stronger pings)
+max_per_run = 2                 # most coins in one ping
+cooldown_hours = 6              # the same coin will not ping again within this, unless its market cap doubles
+narrative_max_age_hours = 24    # a coin on your narratives pings only while it is this new
+narrative_min_trades_1h = 30
+theme_cooldown_hours = 6
+
+# ---- Narratives: topics you think could become coins -------------------------
+# Each topic lists the words to look for in coin names and tickers. Short words (3 letters or fewer) must be a
+# whole word; longer ones match anywhere. Add, remove or edit topics freely. The topic name is also what the
+# news check searches for, so name it the way headlines would.
+[narratives]
+news = true                 # check Google News for each topic in alerts and the nightly overview
+searches_per_topic = 2      # how many of the first keywords get searched on DexScreener every run
+max_searches = 12
+max_mcap_usd = 50000000     # ignore narrative coins above this
+min_theme_coins = 3         # "theme forming" = this many new coins sharing a word ...
+theme_window_hours = 3      # ... within this many hours
+
+[narratives.topics]
+"GTA 6" = ["gta", "gta6", "gtavi", "vice city", "rockstar", "leonida"]
+"Anthropic" = ["anthropic", "claude"]
+"Nvidia" = ["nvidia", "nvda", "jensen"]
 
 # ---- Stage filters ---------------------------------------------------------
 [filters.new_pairs]            # still on the bonding curve, minutes old. Mood snapshot only.
@@ -49,14 +101,16 @@ top10_holders_max_pct = 45     # includes the liquidity pool wallet, so fresh mi
 dev_holding_max_pct = 10
 min_holders = 150
 chasing_1h_pct = 150           # already up this much in 1h = you would be buying the top of a candle
+dump_1h_pct = -30              # down this much in 1h = dumping; the score is cut so a crash does not rank as "momentum"
+min_lp_locked_pct = 0          # warn when less liquidity than this is locked (RugCheck); 0 = off
 min_liquidity_to_mcap_pct = 2
 churn_volume_to_liquidity = 8  # 1h volume this many times the liquidity looks like wash trading
 
 # ---- Coin types (simple keyword match on name and ticker) -------------------
 [types]
-cat = ["cat", "kitty", "kitten", "neko", "nya", "meow", "popcat"]
-dog = ["dog", "doge", "shib", "inu", "pup", "puppy", "wif", "bonk"]
-frog = ["frog", "pepe", "toad"]
+cat = ["cat", "kitty", "kitten", "neko", "nya", "meow", "popcat", "gato", "michi", "mew", "purr"]
+dog = ["dog", "doge", "shib", "inu", "pup", "puppy", "wif", "bonk", "perro", "doggo", "dawg"]
+frog = ["frog", "pepe", "toad", "rana"]
 ai = ["ai", "agent", "gpt", "llm", "claude", "grok", "robot", "agi"]
 political = ["trump", "maga", "biden", "election", "president", "senate", "melania"]
 elon = ["elon", "musk", "tesla", "spacex", "x402"]
