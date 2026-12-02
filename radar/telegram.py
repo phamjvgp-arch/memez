@@ -48,10 +48,11 @@ def pack(sections, limit=LIMIT):
     return msgs
 
 
-def send(token, chat_id, sections):
+def send(token, chat_id, sections, silent=False):
+    """silent=True delivers without a sound or buzz (used for 'nothing worth your money' notes)."""
     for text in pack(sections):
         _call(token, "sendMessage", {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
-                                     "disable_web_page_preview": "true"})
+                                     "disable_web_page_preview": "true", "disable_notification": "true" if silent else "false"})
 
 
 def setup_reply(token):
