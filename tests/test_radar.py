@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from radar import report, schedule, state as S, telegram
 from radar.__main__ import main
-from radar.engine import add_dropped, add_nightly, add_watchlist, load_config, screen
+from radar.engine import add_nightly, add_watchlist, load_config, screen
 from radar.http import Http
 from radar.model import pumpfun_progress
 from radar.sources import Feeds
@@ -21,7 +21,7 @@ NY = ZoneInfo("America/New_York")
 
 
 def feeds(fetcher=F.fetch):
-    return Feeds(Http(fetcher=fetcher), Http(fetcher=fetcher))
+    return Feeds(Http(fetcher=fetcher), Http(fetcher=fetcher), Http(fetcher=fetcher), Http(fetcher=fetcher))
 
 
 def ts(y, mo, d, h, mi=7):
@@ -76,8 +76,9 @@ class Pipeline(unittest.TestCase):
         for sym in ("MIGC", "BIG", "FSLOW", "OLDB", "NEWA"):
             self.assertNotIn(sym, cands, sym)
         short = [c.symbol for c in self.r["shortlist"]]
-        self.assertEqual(short[0], "MIGA")
+        self.assertIn("MIGA", short[:2])
         self.assertIn("ESTA", short)
+        self.assertNotIn("DUMP", short)      # crashing coins do not rank as momentum
         self.assertLessEqual(len(short), self.cfg["shortlist"]["size"])
         self.assertTrue(all(c.score >= self.cfg["shortlist"]["min_score"] for c in self.r["shortlist"]))
         self.assertNotIn("RUG", short)       # serious red flags keep a coin off the shortlist
@@ -102,42 +103,115 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(self.by["MIGC"].types, ["other"])
 
     def test_alert_message(self):
-        add_dropped(self.r, self.st, self.cfg)
+        from radar.engine import select_picks
         add_watchlist(self.r, feeds(), self.cfg)
+        picks = select_picks(self.r, self.st, self.cfg, F.NOW)
+        syms = [c.symbol for c in picks]
+        self.assertEqual(len(picks), 3)
+        self.assertEqual(syms[0], "EARLY")                       # strong quick flip first
+        self.assertEqual([c.pick for c in picks].count("flip"), 1 if "GTAX" not in syms else 2)
+        for bad in ("RUG", "DUMP", "MIGB"):                        # serious flags, crashing, concentrated: never a pick
+            self.assertNotIn(bad, syms)
         msgs = telegram.pack(report.alert_sections(self.r, self.cfg))
         check_html(self, msgs)
         text = "\n".join(msgs)
-        self.assertIn("Mon Nov 16, 2:07 PM EST", text)
-        self.assertIn("$MIGA", text)
-        self.assertIn("&lt;B&amp;D&gt;", text)          # hostile token names are escaped
+        first = text.splitlines()[0]
+        self.assertIn("3 picks", first)                          # the notification line names the picks
+        self.assertIn("$EARLY 🟢", first)
+        self.assertIn("quick flip", text)
+        self.assertIn("swing", text)
+        self.assertIn("✅ Passed safety checks", text)
+        self.assertIn("Max $30 each", text)
+        self.assertIn("🎯 GTA 6", text)
         self.assertNotIn("<b>Name</b>", text)
-        self.assertIn("$30 a position", text)
-        self.assertIn("New pairs, mood only", text)
-        self.assertIn("⚠️ thin liquidity", text)         # flagged coins lower down carry their warning
-        self.assertNotIn("Tiny Meta", text)              # tiny categories are filtered out
+        self.assertLess(len(text), 2500)                          # short enough to read at a glance
 
-    def test_persistence_and_dropped(self):
-        S.add_snapshot(self.st, F.NOW - 7200, self.r["tracked"], self.r["shortlist"], self.r["metas"], "alert")
+    def test_quiet_alert(self):
+        from radar.engine import select_picks
         cfg = load_config(CFG)
-        cfg["profile"]["blocklist"] = [F.ADDR["MIGA"]]
-        r2 = screen(cfg, self.st, feeds(), F.NOW, deep=True)
-        add_dropped(r2, self.st, cfg)
+        cfg["picks"]["min_early_score"] = cfg["picks"]["min_score"] = 101
+        self.assertEqual(select_picks(self.r, self.st, cfg, F.NOW), [])
+        msgs = report.alert_sections(self.r, cfg)
+        self.assertTrue(msgs[0].startswith("🛰 Nothing worth your money right now · next check 4 PM"))
+        self.assertEqual(len(msgs), 1)
+
+    def test_persistence(self):
+        S.add_snapshot(self.st, F.NOW - 7200, self.r["tracked"], self.r["shortlist"], self.r["metas"], "alert")
+        r2 = screen(load_config(CFG), self.st, feeds(), F.NOW, deep=True)
         self.assertEqual({c.symbol: c for c in r2["tracked"]}["ESTA"].persistence, 2)
-        self.assertIn("MIGA", [d["symbol"] for d in r2["dropped"]])
 
     def test_nightly_message(self):
-        S.add_snapshot(self.st, F.NOW - 6 * 3600, self.r["tracked"], self.r["shortlist"], self.r["metas"], "alert")
-        self.st["flagged"][F.ADDR["MIGA"]]["p"] /= 2                      # flagged at half today's price -> +100%
-        self.st["flagged"]["GoneToken"] = {"ts": int(F.NOW - 3600), "p": 1.0, "s": "GONE", "st": "migrated", "sc": 60, "n": 1}
+        from radar.engine import track_picks
+        for c in self.r["shortlist"]:
+            S.add_pick(self.st, F.NOW - 30 * 3600, c, "shortlist")
+        S.add_pick(self.st, F.NOW - 30 * 3600, self.by["EARLY"], "early")
+        self.st["picks"][F.ADDR["MIGA"]]["p"] /= 3                        # picked at a third of today's price
+        self.st["picks"]["GoneToken"] = {"ts": int(F.NOW - 20 * 3600), "p": 1.0, "s": "GONE", "k": "early", "st": "migrated",
+                                         "hi": 1.0, "lo": 1.0, "last": 1.0, "lt": int(F.NOW - 19 * 3600)}
+        track_picks(self.st, feeds(), F.NOW)
         add_watchlist(self.r, feeds(), self.cfg)
         add_nightly(self.r, self.st, feeds(), self.cfg)
         msgs = telegram.pack(report.nightly_sections(self.r, self.cfg))
         check_html(self, msgs)
         text = "\n".join(msgs)
-        self.assertIn("$MIGA +100%", text)
-        self.assertIn("1 no longer priced", text)
-        self.assertIn("What to look for tomorrow", text)
-        self.assertIn("AI coins led the day", text)
+        first = text.splitlines()[0]
+        self.assertIn("1 of 6 picks hit 2x this week", first)
+        self.assertIn("This week's best: $MIGA peaked +200%", text)
+        self.assertIn("Tomorrow", text)
+        self.assertLess(len(text), 1500)
+        self.assertIn("AI coins led today", text)
+
+
+    def test_dump_penalty(self):
+        d = self.by["DUMP"]
+        self.assertTrue(any("dumping" in t for _, t in d.flags))
+        self.assertLess(d.score, self.by["MIGA"].score - 15)
+        self.assertNotIn("DUMP", [c.symbol for c in self.r["early"]])
+
+    def test_early_runners(self):
+        early = [c.symbol for c in self.r["early"]]
+        self.assertEqual(early[0], "EARLY")
+        e = self.by["EARLY"]
+        self.assertIn("buyers picking up fast", e.early_reasons)
+        self.assertIsNotNone(e.rug)
+        self.assertFalse(any("holders" in t for _, t in e.flags))     # lagging holder count is not a warning
+        self.assertNotIn("ESTA", early)                                 # $12M is not early
+        self.assertNotIn("RUG", early)
+
+    def test_narratives_and_themes(self):
+        gta = [c.symbol for c in self.r["topic_coins"]["GTA 6"]]
+        self.assertEqual(gta, ["GTAX", "VICE"])         # GTAPE is not a whole-word "gta"; the Ethereum one is skipped
+        self.assertEqual(self.by["VICE"].stage, "new_pair")   # still on the curve, kept even with no liquidity figure
+        self.assertEqual(self.r["news"]["GTA 6"]["count"], 3)
+        self.assertEqual(self.r["news"]["GTA 6"]["recent"], 1)
+        self.assertEqual(self.r["news"]["GTA 6"]["latest"], "Rockstar shares new GTA 6 trailer")
+        self.assertEqual([t["word"] for t in self.r["themes"]], ["penguin"])
+        self.assertEqual(self.by["GTAX"].topics, ["GTA 6"])
+
+    def test_pings(self):
+        from radar.engine import pick_pings, remember_pings
+        p = pick_pings(self.r, self.st, self.cfg, F.NOW)
+        self.assertEqual([c.symbol for c in p["early"]], ["EARLY"])
+        self.assertEqual([(t, c.symbol) for t, c in p["narrative"]], [("GTA 6", "GTAX")])   # 2 coins per ping, max
+        self.assertEqual([t["word"] for t in p["themes"]], ["penguin"])
+        self.r["slot"] = schedule.local_now(self.cfg, F.NOW)
+        msgs = telegram.pack(report.ping_sections(self.r, p, self.cfg))
+        check_html(self, msgs)
+        self.assertTrue(msgs[0].startswith("⚡ <b>"))
+        self.assertIn("is starting to run", msgs[0])
+        remember_pings(self.st, p, F.NOW)
+        again = pick_pings(self.r, self.st, self.cfg, F.NOW + 1800)
+        repeats = [c.symbol for c in again["early"]] + [c.symbol for _, c in again["narrative"]]
+        self.assertNotIn("EARLY", repeats)                                         # no repeats inside the cooldown
+        self.assertNotIn("GTAX", repeats)
+        self.assertEqual(again["themes"], [])
+        self.by["EARLY"].fdv *= 2.5                                                # ...unless it has since doubled
+        self.assertEqual([c.symbol for c in pick_pings(self.r, self.st, self.cfg, F.NOW + 1800)["early"]], ["EARLY"])
+        self.assertIn(F.ADDR["EARLY"], self.st["picks"])
+
+    def test_mcap_unknown(self):
+        self.assertEqual(report.mcap(0), "n/a")
+        self.assertEqual(report.mcap(1500), "$1.5K")
 
 
 class Robustness(unittest.TestCase):
@@ -152,9 +226,11 @@ class Robustness(unittest.TestCase):
         cfg = load_config(CFG)
         r = screen(cfg, S.load("/nonexistent"), feeds(F.junk), F.NOW, deep=True)
         r["slot"], r["late"] = schedule.local_now(cfg, F.NOW), False
-        add_dropped(r, S.load("/nonexistent"), cfg)
+        from radar.engine import select_picks
         r["watch"] = []
+        select_picks(r, S.load("/nonexistent"), cfg, F.NOW)
         check_html(self, telegram.pack(report.alert_sections(r, cfg)))
+        check_html(self, telegram.pack(report.nightly_sections(dict(r, picks={}), cfg)))
 
     def test_progress_formula(self):
         # live check 2026-11-15: a coin at $5,439 market cap with SOL at $72.13 showed 52.9% on GeckoTerminal
@@ -225,28 +301,34 @@ class EndToEnd(unittest.TestCase):
             base = ["--config", CFG, "--state", path]
             sent = []
             orig = telegram.send
-            telegram.send = lambda token, chat, sections: sent.append(telegram.pack(sections))
+            telegram.send = lambda token, chat, sections, silent=False: sent.append(telegram.pack(sections))
             os.environ.update(TELEGRAM_BOT_TOKEN="t", TELEGRAM_CHAT_ID="1")
             try:
                 self.run_main(["auto"] + base, ts(2026, 11, 16, 14))          # alert
                 self.run_main(["auto"] + base, ts(2026, 11, 16, 14, 50))      # same slot: silent
-                self.run_main(["auto"] + base, ts(2026, 11, 16, 15))          # odd hour: silent
+                self.run_main(["auto"] + base, ts(2026, 11, 16, 15))          # odd hour: pings the 2nd GTA coin (alert only counted it)
                 self.run_main(["auto"] + base, ts(2026, 11, 16, 21))          # nightly
+                self.run_main(["auto"] + base, ts(2026, 11, 20, 5))           # Friday (no alerts), cooldowns over -> ping
             finally:
                 telegram.send = orig
-            self.assertEqual(len(sent), 2)
-            self.assertIn("Radar", sent[0][0])
-            self.assertIn("Nightly overview", sent[1][0])
+            self.assertEqual(len(sent), 4, [m[0][:60] for m in sent])
+            self.assertIn("picks", sent[0][0])
+            self.assertIn("New GTA 6 coin", sent[1][0])
+            self.assertIn("VICE", sent[1][0])
+            self.assertIn("Tonight", sent[2][0])
+            self.assertIn("starting to run", sent[3][0])
             st = S.load(path)
-            self.assertEqual(len(st["snapshots"]), 4)
-            self.assertEqual(st["sent"], {"alert": "2026-11-16T14", "nightly": "2026-11-16"})
-            self.assertIn(F.ADDR["MIGA"], st["flagged"])
+            self.assertEqual(st["sent"]["nightly"], "2026-11-16")
+            self.assertIn(F.ADDR["MIGA"], st["picks"])
+            self.assertEqual(st["picks"][F.ADDR["EARLY"]]["k"], "early")
 
     def test_dry_run_and_test_mode(self):
         out = self.run_main(["alert", "--dry-run", "--config", CFG, "--state", "/nonexistent/x.json"], F.NOW)
-        self.assertIn("Shortlist", out)
+        self.assertIn("3 picks", out)
         out = self.run_main(["test", "--dry-run", "--config", CFG, "--state", "/nonexistent/x.json"], F.NOW)
         self.assertIn("Radar is connected", out)
+        out = self.run_main(["ping", "--dry-run", "--config", CFG, "--state", "/nonexistent/x.json"], F.NOW)
+        self.assertIn("is starting to run", out)
 
 
 if __name__ == "__main__":
